@@ -3,6 +3,7 @@ import socket # To create network connections (needed for DNS server)
 import threading # Allows to run tasks in background
 import subprocess # Allows to run shell commands (e.g. nmcli)
 import time # Handles delays by providing an interval
+import sys #  To kill the script so that no resources are wasted if internet is present
 from flask import Flask, request, redirect, render_template # Necessary components from Flask library to run hotspot server
 
 portal_ip = '10.42.0.1' # Static IP for Pi use when hotspot is on
@@ -101,6 +102,7 @@ class DHCPServer:
 # --- AI Generated End ---
 
 def check_internet():
+    time.sleep(30)
     response = os.system('ping -c 1 8.8.8.8 > /dev/null 2>&1') # Sends command to Google's DNS servers to check for internet
     # Keeps console clean by preventing logs
     if response == 0: # 0 means successful, non-zero means failure)
@@ -119,7 +121,7 @@ def start_hotspot():
     cmd = (
         'nmcli con add type wifi ifname wlan0 '
         'con-name "' + hotspot_name + '" '
-        'autoconnect yes '
+        'autoconnect no '
         'ssid "' + hotspot_name + '" '
         '802-11-wireless.mode ap '
         '802-11-wireless.band bg '
@@ -154,14 +156,42 @@ def get_networks():
 def connect_to_wifi(ssid, password):
     print('Connecting to', ssid + '...')
     subprocess.run('nmcli con delete "' + hotspot_name + '"', shell=True)
-    cmd = 'nmcli dev wifi connect "' + ssid + '" password "' + password + '"'
+    time.sleep(5)
+    cmd = ('nmcli dev wifi connect "' + ssid + '" password "' + password + '" '
+	'autoconnect yes '
+	'autoconnect-priority 100'
+    )
     # Construct command to connect new Wi-Fi using the given SSID
     result = subprocess.run(cmd, shell=True)
     # Execute the terminal command
     if result.returncode == 0:
-        print('Successfully connected to ' + ssid)
+        print('Successfully connected to ' + ssid, 'rebooting to apply changes.')
+        time.sleep(5)
+        subprocess.run('reboot', shell=True)
     else:
         print('Connection failed. Reverting to hotspot.')
+        start_hotspot()
+
+def connect_to_wifi(ssid, password):
+    print('Connecting to ' + ssid + '...')
+    subprocess.run('nmcli con down "' + hotspot_name + '"', shell=True)
+    time.sleep(2)
+    cmd = 'nmcli dev wifi connect "' + ssid + '" password "' + password + '"'
+    result = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+    if result.returncode == 0:
+        print('Successfully connected to ' + ssid)
+        print('Setting network priority to 100...')
+        priority_cmd = 'nmcli connection modify "' + ssid + '" connection.autoconnect yes connection.autoconnect-priority 100'
+        subprocess.run(priority_cmd, shell=True)
+        print('Rebooting in 5 seconds to apply changes...')
+        subprocess.run('sudo nmcli con delete "' + hotspot_name + '"', shell=True)
+        time.sleep(5)
+        subprocess.run('sudo reboot', shell=True)
+    else:
+        print('CRITICAL: Connection failed!')
+        print('Error Code: ' + str(result.returncode))
+        print('Error Message: ' + result.stderr) 
+        print('Reverting to hotspot...')
         start_hotspot()
 
 def build_dns_response(data):
@@ -198,15 +228,31 @@ def handle_login(): # Extract information which user provides
     password = request.form['password']
     t = threading.Thread(target=connect_to_wifi, args=(ssid, password))
     t.start()
-    return '<h1>Connecting...</h1><p>The device is switching networks. Please wait 30 seconds.</p>'
+    return '<h1>Connecting...</h1><p>The device is rebooting to switch networks. Please wait 30 seconds.</p>'
 
 @app.route('/<path:path>')
 def catch_all(path): # Prevents users from going any other site and redirects back to captive
     return redirect('http://' + portal_ip + '/', code=302)
 
 if __name__ == '__main__':
-    if check_internet() == True: # Check if internet is true
+    time.sleep(20)
+    if check_internet() == False: # Check if internet is true
+        try:
+            nmcli_output = subprocess.check_output('nmcli -t -f NAME con show', shell=True).decode()
+            saved_nmcli = nmcli_output.strip().split('\n')
+            for con in saved_nmcli:
+                if con != hotspot_name and con != "":
+                    subprocess.run('nmcli con up "' + con + '"', shell=True)
+                    time.sleep(10)
+                    check_internet()
+                    if check_internet() == True:
+                        print('Connection successful for', con)
+                        break
+        except:
+            pass
+    if check_internet() == True:
         print('Internet is connected. Running normal code...')
+        sys.exit(0)
     else:
         start_hotspot() # Start hotspot due to lack of internet
         dns_thread = threading.Thread(target=run_dns_server) # Runs DNS server in background
