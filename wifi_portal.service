@@ -5,10 +5,8 @@ Wants=network-online.target
 
 [Service]
 User=root
-WorkingDirectory=/home/shravansundar/projects/captive-portal
+WorkingDirectory=/home/USERNAME/projects/captive-portal
 ExecStart=/usr/bin/python3 wifi-portal.py
-Restart=always
-RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
