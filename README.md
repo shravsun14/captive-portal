@@ -40,8 +40,8 @@ The system bypasses standard Linux networking tools (`dnsmasq`) to avoid race co
 ### Deployment
 1.  **Clone the Repository:**
     ```bash
-    git clone [https://github.com/your-username/smart-plant-feeder.git](https://github.com/your-username/smart-plant-feeder.git)
-    cd smart-plant-feeder
+    git clone [https://github.com/shravsun14/captive-portal](https://github.com/shravsun14/captive-portal)
+    cd captive-portal
     ```
 
 2.  **Install the Systemd Service:**
