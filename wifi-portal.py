@@ -1,4 +1,3 @@
-import os # To interact with the operating system such as command ping
 import socket # To create network connections (needed for DNS server)
 import threading # Allows to run tasks in background
 import subprocess # Allows to run shell commands (e.g. nmcli)
@@ -11,7 +10,6 @@ hotspot_name = 'Smart Plant Feeder' # Name of hotspot
 
 app = Flask(__name__) # Starts the Flask application
 
-# --- AI Generated Start ---
 class DHCPServer:
     def __init__(self):
         # We use AF_INET (IPv4) and SOCK_DGRAM (UDP) for the socket type.
@@ -99,51 +97,36 @@ class DHCPServer:
         packet += b'\xff'                     # End
 
         self.sock.sendto(packet, ('255.255.255.255', 68))
-# --- AI Generated End ---
 
 def check_internet():
-    time.sleep(30)
-    response = os.system('ping -c 1 8.8.8.8 > /dev/null 2>&1') # Sends command to Google's DNS servers to check for internet
-    # Keeps console clean by preventing logs
-    if response == 0: # 0 means successful, non-zero means failure)
-        return True
-    else:
-        return False
+    return subprocess.run(
+        ['ping', '-c', '1', '-W', '2', '8.8.8.8'],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    ).returncode == 0
 
 def start_hotspot():
     print('No internet, starting hotspot...')
-    # 1. Kill any "Ghost" DHCP servers running in the background
-    subprocess.run('sudo killall dnsmasq', shell=True)
-    # 2. Delete old connection
-    subprocess.run('nmcli con delete "' + hotspot_name + '"', shell=True)
-    # 3. Create the connection with MANUAL mode immediately (All in one command)
-    # This prevents the OS from ever thinking it should run DHCP.
-    cmd = (
-        'nmcli con add type wifi ifname wlan0 '
-        'con-name "' + hotspot_name + '" '
-        'autoconnect no '
-        'ssid "' + hotspot_name + '" '
-        '802-11-wireless.mode ap '
-        '802-11-wireless.band bg '
-        'ipv4.method manual '
-        'ipv4.addresses 10.42.0.1/24 '
-        'ipv4.gateway 10.42.0.1'
-    )
-    subprocess.run(cmd, shell=True)
-    # 4. Start it
-    subprocess.run('nmcli con up "' + hotspot_name + '"', shell=True)
-    # 5. Wait for hardware
+    subprocess.run(['killall', 'dnsmasq'], check=False)
+    subprocess.run(['nmcli', 'con', 'delete', hotspot_name], check=False)
+    subprocess.run([
+        'nmcli', 'con', 'add', 'type', 'wifi', 'ifname', 'wlan0',
+        'con-name', hotspot_name, 'autoconnect', 'no', 'ssid', hotspot_name,
+        '802-11-wireless.mode', 'ap', '802-11-wireless.band', 'bg',
+        'ipv4.method', 'manual', 'ipv4.addresses', '10.42.0.1/24',
+        'ipv4.gateway', '10.42.0.1',
+    ], check=True)
+    subprocess.run(['nmcli', 'con', 'up', hotspot_name], check=True)
     print("Waiting 5 seconds for Wi-Fi to settle...")
     time.sleep(5)
 
 def get_networks():
     try:
-        output = subprocess.check_output('nmcli -t -f SSID dev wifi', shell=True)
-        # List Wi-Fi networks, -t = clean output, -f = SSID only
-        output_str = output.decode('utf-8') # Decode bytes into string
-        networks = output_str.split('\n') # Split string into list
+        output = subprocess.check_output(['nmcli', '-t', '-f', 'SSID', 'dev', 'wifi'], text=True)
+        networks = output.splitlines()
         clean_list = []
-        for net in networks: # Clean outputs, remove duplicates & SSID
+        for net in networks:
             if net != '' and net != hotspot_name:
                 if net not in clean_list:
                     clean_list.append(net)
@@ -154,39 +137,27 @@ def get_networks():
         return []
 
 def connect_to_wifi(ssid, password):
-    print('Connecting to', ssid + '...')
-    subprocess.run('nmcli con delete "' + hotspot_name + '"', shell=True)
-    time.sleep(5)
-    cmd = ('nmcli dev wifi connect "' + ssid + '" password "' + password + '" '
-	'autoconnect yes '
-	'autoconnect-priority 100'
-    )
-    # Construct command to connect new Wi-Fi using the given SSID
-    result = subprocess.run(cmd, shell=True)
-    # Execute the terminal command
-    if result.returncode == 0:
-        print('Successfully connected to ' + ssid, 'rebooting to apply changes.')
-        time.sleep(5)
-        subprocess.run('reboot', shell=True)
-    else:
-        print('Connection failed. Reverting to hotspot.')
-        start_hotspot()
-
-def connect_to_wifi(ssid, password):
     print('Connecting to ' + ssid + '...')
-    subprocess.run('nmcli con down "' + hotspot_name + '"', shell=True)
+    subprocess.run(['nmcli', 'con', 'down', hotspot_name], check=False)
     time.sleep(2)
-    cmd = 'nmcli dev wifi connect "' + ssid + '" password "' + password + '"'
-    result = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+    result = subprocess.run(
+        ['nmcli', 'dev', 'wifi', 'connect', ssid, 'password', password],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
     if result.returncode == 0:
         print('Successfully connected to ' + ssid)
         print('Setting network priority to 100...')
-        priority_cmd = 'nmcli connection modify "' + ssid + '" connection.autoconnect yes connection.autoconnect-priority 100'
-        subprocess.run(priority_cmd, shell=True)
+        subprocess.run([
+            'nmcli', 'connection', 'modify', ssid,
+            'connection.autoconnect', 'yes',
+            'connection.autoconnect-priority', '100',
+        ], check=False)
         print('Rebooting in 5 seconds to apply changes...')
-        subprocess.run('sudo nmcli con delete "' + hotspot_name + '"', shell=True)
+        subprocess.run(['nmcli', 'con', 'delete', hotspot_name], check=False)
         time.sleep(5)
-        subprocess.run('sudo reboot', shell=True)
+        subprocess.run(['reboot'], check=False)
     else:
         print('CRITICAL: Connection failed!')
         print('Error Code: ' + str(result.returncode))
@@ -236,21 +207,20 @@ def catch_all(path): # Prevents users from going any other site and redirects ba
 
 if __name__ == '__main__':
     time.sleep(20)
-    if check_internet() == False: # Check if internet is true
+    if not check_internet():
         try:
-            nmcli_output = subprocess.check_output('nmcli -t -f NAME con show', shell=True).decode()
+            nmcli_output = subprocess.check_output(['nmcli', '-t', '-f', 'NAME', 'con', 'show'], text=True)
             saved_nmcli = nmcli_output.strip().split('\n')
             for con in saved_nmcli:
                 if con != hotspot_name and con != "":
-                    subprocess.run('nmcli con up "' + con + '"', shell=True)
+                    subprocess.run(['nmcli', 'con', 'up', con], check=False)
                     time.sleep(10)
-                    check_internet()
-                    if check_internet() == True:
+                    if check_internet():
                         print('Connection successful for', con)
                         break
-        except:
-            pass
-    if check_internet() == True:
+        except (OSError, subprocess.SubprocessError) as error:
+            print('Could not check saved network connections:', error)
+    if check_internet():
         print('Internet is connected. Running normal code...')
         sys.exit(0)
     else:
